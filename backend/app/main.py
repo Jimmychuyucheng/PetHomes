@@ -35,7 +35,6 @@ class Service:
 
     def _attach_log(self):
         self.home.log.listener = self.db.append_log
-        self.home.log.clear_listener = self.db.clear_log
 
     def save(self):
         self.db.save_config(self.home.export_config())
@@ -43,7 +42,6 @@ class Service:
     def factory_reset(self):
         self.db.save_config(default_config())
         self.home.log.listener = None
-        self.home.log.clear_listener = None
         self.home.load_config(self.db.load_config())
         self._attach_log()
         self.home.reset()

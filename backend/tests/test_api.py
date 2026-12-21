@@ -59,18 +59,6 @@ def test_bad_input_is_400_not_500(tmp_path):
         assert r.json()["message"]
 
 
-def test_reset_clears_stored_event_log(tmp_path):
-    import sqlite3
-    db = str(tmp_path / "log.db")
-    client = TestClient(create_app(db))
-    client.post("/api/sim/events/heat_wave")
-    client.post("/api/sim/events/power_surge")
-    for factory in (False, True):
-        state = client.post("/api/sim/reset", json={"factory": factory}).json()["state"]
-        stored = sqlite3.connect(db).execute("SELECT code FROM event_log ORDER BY row_id").fetchall()
-        assert [c for (c,) in stored] == [l["code"] for l in reversed(state["logs"])]
-
-
 def test_config_persisted(tmp_path):
     db = str(tmp_path / "p.db")
     c1 = TestClient(create_app(db))

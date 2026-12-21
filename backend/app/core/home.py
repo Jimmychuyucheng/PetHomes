@@ -502,12 +502,9 @@ class SmartHome:
             raise DomainError("BAD_MODE", f"unknown mode {mode}")
         mc = self.modes[m]
         vals = {}
-        for k, lo, hi in (("temp_on", -10, 50), ("temp_off", -10, 50), ("humid_on", 0, 100), ("humid_off", 0, 100)):
+        for k in ("temp_on", "temp_off", "humid_on", "humid_off"):
             v = data.get(k)
-            v = getattr(mc, k) if v is None else _to_float(v, "BAD_THRESHOLD", f"{k} must be a number")
-            if not lo <= v <= hi:
-                raise DomainError("BAD_THRESHOLD", f"{k} must be between {lo} and {hi}")
-            vals[k] = v
+            vals[k] = getattr(mc, k) if v is None else _to_float(v, "BAD_THRESHOLD", f"{k} must be a number")
         if vals["temp_off"] >= vals["temp_on"]:
             raise DomainError("BAD_THRESHOLD", "temp_off must be lower than temp_on")
         if vals["humid_off"] >= vals["humid_on"]:

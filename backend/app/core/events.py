@@ -19,12 +19,9 @@ class EventLog:
         self.entries: list[LogEntry] = []
         self._seq = 0
         self.listener: Optional[Callable[[LogEntry], None]] = None
-        self.clear_listener: Optional[Callable[[], None]] = None
 
     def clear(self) -> None:
         self.entries.clear()
-        if self.clear_listener:
-            self.clear_listener()
 
     def add(self, level: Level, code: str, device: Optional[Device] = None, **params) -> LogEntry:
         if device is not None:

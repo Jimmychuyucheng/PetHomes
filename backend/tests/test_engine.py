@@ -369,14 +369,10 @@ def test_device_field_validation(home, field, value):
         home.add_device(data)
 
 
-@pytest.mark.parametrize("data", [
-    {"temp_on": "abc"}, {"temp_on": 60, "temp_off": 55}, {"temp_off": -11},
-    {"humid_on": 101}, {"humid_off": -1},
-])
-def test_mode_threshold_validation(home, data):
+def test_mode_threshold_validation(home):
     before = home.export_config()["modes"]["home"]
     with pytest.raises(DomainError):
-        home.update_mode_config("home", data)
+        home.update_mode_config("home", {"temp_on": "abc"})
     assert home.export_config()["modes"]["home"] == before
 
 
