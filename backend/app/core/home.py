@@ -13,7 +13,7 @@ from typing import Optional
 
 from . import environment
 from .events import EventLog
-from .models import (DEVICE_TYPES, MAX_PRIORITY, MIN_PRIORITY, PRESET_ACTIONS, Device,
+from .models import (DEVICE_TYPES, MAX_PRIORITY, MIN_PRIORITY, PRESET_ACTIONS, Device, Level,
                      Mode, ModeConfig, Room, Schedule, Source, Status)
 from .modes import ModeManager
 from .power import PowerManager, Result
@@ -56,6 +56,20 @@ def _to_float(value, code: str, message: str) -> float:
     if v != v or v in (float("inf"), float("-inf")):
         raise DomainError(code, message)
     return v
+
+
+def _to_str(value, code: str, message: str) -> str:
+    """Text inputs must be JSON strings (null, numbers, lists ... are a 400 error)."""
+    if not isinstance(value, str):
+        raise DomainError(code, message)
+    return value.strip()
+
+
+def _to_bool(value, code: str, message: str) -> bool:
+    """Flags must be JSON booleans: the text "false" must not become True."""
+    if not isinstance(value, bool):
+        raise DomainError(code, message)
+    return value
 
 
 class SmartHome:
@@ -161,12 +175,18 @@ class SmartHome:
     def manual_command(self, device_id: str, action: str) -> str:
         d = self.get_device(device_id)
         if action == "on":
-            d.manual_override = True
-            return self.power.request_on(d, Source.MANUAL).value
+            result = self.power.request_on(d, Source.MANUAL)
+            # only a request that took effect locks the device against the rules;
+            # a rejected request leaves the device as it was (spec §3.9 #4)
+            if result.started or result == Result.QUEUED:
+                d.manual_override = True
+            return result.value
         if action == "off":
             if d.backup_for and self.mode == Mode.AWAY:
                 self.log.warning("BACKUP_LOCKED", d)
                 return "rejected_backup"
+            if d.status == Status.FAULT:
+                return "off"  # no effect on a faulty device (spec §3.8), so no manual lock either
             d.manual_override = True
             self.turn_off(d, Source.MANUAL)
             return "off"
@@ -185,10 +205,15 @@ class SmartHome:
         if d.status == Status.FAULT:
             return
         was_running = d.running
+        backing_up = self.devices.get(d.backup_for) if d.backup_for else None
         self.power.stop(d)
         d.status = Status.FAULT
         d.source = Source.SYSTEM
         self.log.critical("FAULT", d, released=was_running)
+        if backing_up is not None:
+            # the pet device this one was backing up is unprotected again
+            self.log.critical("PET_BACKUP_FAILED", d, for_device=backing_up.name,
+                              for_device_en=backing_up.name_en or backing_up.name)
         if self.mode == Mode.AWAY:
             self.activate_backup(d)
         self.power.after_power_freed()
@@ -201,12 +226,7 @@ class SmartHome:
         d.source = None
         d.rule_retry_at = None
         self.log.info("REPAIRED", d)
-        for b in self.devices.values():
-            if b.backup_for == d.id:
-                b.backup_for = None
-                if b.running and b.source == Source.SYSTEM:
-                    self.power.stop(b)
-                    self.log.info("BACKUP_RELEASED", b, for_device=d.name, for_device_en=d.name_en or d.name)
+        self.release_backups_for(d.id)
         self.rules.evaluate()
         self.power.after_power_freed()
 
@@ -233,19 +253,30 @@ class SmartHome:
             self.log.critical("PET_BACKUP_ACTIVATED", b, **names)
         else:
             b.backup_for = None
+            if b.status == Status.WAITING:
+                # do not leave an unprotected "backup" waiting in the queue
+                self.power.stop(b)
             self.log.critical("PET_BACKUP_FAILED", b, **names)
+
+    def _release(self, b: Device, src: Optional[Device]) -> None:
+        """End the backup role of `b`; a backup started by the system is turned off."""
+        b.backup_for = None
+        if b.running and b.source == Source.SYSTEM:
+            self.power.stop(b)
+            self.log.info("BACKUP_RELEASED", b,
+                          for_device=src.name if src else "",
+                          for_device_en=(src.name_en or src.name) if src else "")
+
+    def release_backups_for(self, src_id: str) -> None:
+        src = self.devices.get(src_id)
+        for b in self.devices.values():
+            if b.backup_for == src_id:
+                self._release(b, src)
 
     def release_backups(self) -> None:
         for b in self.devices.values():
-            if b.backup_for is None:
-                continue
-            src = self.devices.get(b.backup_for)
-            b.backup_for = None
-            if b.running and b.source == Source.SYSTEM:
-                self.power.stop(b)
-                self.log.info("BACKUP_RELEASED", b,
-                              for_device=src.name if src else "",
-                              for_device_en=(src.name_en or src.name) if src else "")
+            if b.backup_for is not None:
+                self._release(b, self.devices.get(b.backup_for))
 
     # ============================================================ simulation
     def set_capacity(self, watts: int) -> None:
@@ -329,6 +360,8 @@ class SmartHome:
             self.log.info("SCHEDULE_FIRED", d, time=s.time, action=s.action)
             if s.action == "on":
                 self.power.request_on(d, Source.SCHEDULE)
+            elif d.backup_for is not None and self.mode == Mode.AWAY:
+                self.log.decision("BACKUP_KEPT", d)  # an active pet backup is not turned off
             else:
                 self.turn_off(d, Source.SCHEDULE)
         self.rules.evaluate()
@@ -373,11 +406,14 @@ class SmartHome:
     def _check_room_fields(self, data: dict) -> dict:
         out = {}
         if "name" in data:
-            if not str(data["name"]).strip():
+            name = _to_str(data["name"], "BAD_NAME", "name is required")
+            if not name:
                 raise DomainError("BAD_NAME", "name is required")
-            out["name"] = str(data["name"]).strip()
-        if "name_en" in data:
-            out["name_en"] = str(data.get("name_en") or "").strip()
+            out["name"] = name
+        if data.get("name_en") is not None:
+            out["name_en"] = _to_str(data["name_en"], "BAD_NAME", "name_en must be text")
+        elif "name_en" in data:
+            out["name_en"] = ""
         for k, lo, hi in (("init_temperature", -10, 50), ("init_humidity", 0, 100)):
             if data.get(k) is not None:
                 v = _to_float(data[k], "BAD_VALUE", f"{k} must be a number")
@@ -402,6 +438,7 @@ class SmartHome:
             raise DomainError("ROOM_NOT_FOUND", "room not found", 404)
         for k, v in self._check_room_fields(data).items():
             setattr(room, k, v)
+        self.log.info("CONFIG_ROOM_UPDATED", room=room.name, room_en=room.name_en or room.name)
         return room
 
     def delete_room(self, room_id: str) -> None:
@@ -417,13 +454,15 @@ class SmartHome:
         for k in Device.CONFIG_FIELDS:
             if k in data and k != "id":
                 merged[k] = data[k]
-        if not str(merged.get("name") or "").strip():
+        merged["name"] = _to_str(merged.get("name"), "BAD_NAME", "name is required")
+        if not merged["name"]:
             raise DomainError("BAD_NAME", "name is required")
-        merged["name"] = str(merged["name"]).strip()
-        merged["name_en"] = str(merged.get("name_en") or "").strip()
-        if merged.get("room_id") not in self.rooms:
+        name_en = merged.get("name_en")
+        merged["name_en"] = "" if name_en is None else _to_str(name_en, "BAD_NAME", "name_en must be text")
+        room_id = merged.get("room_id")
+        if not isinstance(room_id, str) or room_id not in self.rooms:
             raise DomainError("ROOM_NOT_FOUND", "room not found")
-        if merged.get("type") not in DEVICE_TYPES:
+        if not isinstance(merged.get("type"), str) or merged["type"] not in DEVICE_TYPES:
             raise DomainError("BAD_TYPE", f"type must be one of {', '.join(DEVICE_TYPES)}")
         if merged.get("rated_power") in ("", None):
             raise DomainError("BAD_POWER", "rated_power is required")
@@ -442,8 +481,9 @@ class SmartHome:
         merged["priority"] = 3 if pr in ("", None) else _to_int(pr, "BAD_PRIORITY", "priority must be 1..5")
         if not MIN_PRIORITY <= merged["priority"] <= MAX_PRIORITY:
             raise DomainError("BAD_PRIORITY", "priority must be 1..5")
-        for k in ("interruptible", "deferrable", "pet_protected"):
-            merged[k] = bool(merged.get(k, False))
+        for k, default in (("interruptible", True), ("deferrable", False), ("pet_protected", False)):
+            v = merged.get(k)
+            merged[k] = default if v is None else _to_bool(v, "BAD_FLAG", f"{k} must be true or false")
         cm = merged.get("cycle_minutes")
         if cm in ("", None):
             merged["cycle_minutes"] = None
@@ -454,7 +494,7 @@ class SmartHome:
             merged["cycle_minutes"] = cm
         b = merged.get("backup_device_id") or None
         if b is not None:
-            if b not in self.devices or (current is not None and b == current.id):
+            if not isinstance(b, str) or b not in self.devices or (current is not None and b == current.id):
                 raise DomainError("BAD_BACKUP", "backup device must be another existing device")
         merged["backup_device_id"] = b
         merged.pop("id", None)
@@ -470,6 +510,8 @@ class SmartHome:
     def update_device(self, device_id: str, data: dict) -> Device:
         d = self.get_device(device_id)
         fields = self._check_device_fields(data, d)
+        backing_up = d.backup_for            # pet device this one is backing up, if any
+        old_backup = d.backup_device_id
         if d.status != Status.OFF and d.status != Status.FAULT:
             self.power.stop(d)
             d.source = Source.SYSTEM
@@ -477,11 +519,21 @@ class SmartHome:
         for k, v in fields.items():
             setattr(d, k, v)
         self.log.info("CONFIG_DEVICE_UPDATED", d)
+        if self.mode == Mode.AWAY:
+            if d.status == Status.FAULT and (d.backup_device_id != old_backup or not d.pet_protected):
+                self.release_backups_for(d.id)      # the old backup is no longer the backup
+            if d.status == Status.FAULT:
+                self.activate_backup(d)
+            src = self.devices.get(backing_up) if backing_up else None
+            if src is not None and src.status == Status.FAULT:
+                self.activate_backup(src)           # the stopped backup takes its role again
         self.power.after_power_freed()
         return d
 
     def delete_device(self, device_id: str) -> None:
         d = self.get_device(device_id)
+        backing_up = self.devices.get(d.backup_for) if d.backup_for else None
+        self.release_backups_for(device_id)
         self.power.stop(d)
         del self.devices[device_id]
         for mc in self.modes.values():
@@ -490,9 +542,10 @@ class SmartHome:
         for other in self.devices.values():
             if other.backup_device_id == device_id:
                 other.backup_device_id = None
-            if other.backup_for == device_id:
-                other.backup_for = None
         self.log.info("CONFIG_DEVICE_DELETED", d)
+        if backing_up is not None and backing_up.status == Status.FAULT:
+            self.log.critical("PET_BACKUP_FAILED", d, for_device=backing_up.name,
+                              for_device_en=backing_up.name_en or backing_up.name)
         self.power.after_power_freed()
 
     def update_mode_config(self, mode: str, data: dict) -> ModeConfig:
@@ -511,8 +564,11 @@ class SmartHome:
             raise DomainError("BAD_THRESHOLD", "humid_off must be lower than humid_on")
         presets = mc.presets
         if "presets" in data:
+            raw = data["presets"] or {}
+            if not isinstance(raw, dict):
+                raise DomainError("BAD_PRESET", "presets must be an object of device id -> on/off/auto")
             presets = {}
-            for d_id, action in (data["presets"] or {}).items():
+            for d_id, action in raw.items():
                 if action in (None, "", "keep"):
                     continue
                 if d_id not in self.devices:
@@ -530,9 +586,9 @@ class SmartHome:
         return mc
 
     def add_schedule(self, data: dict) -> Schedule:
-        if data.get("device_id") not in self.devices:
+        if not isinstance(data.get("device_id"), str) or data["device_id"] not in self.devices:
             raise DomainError("DEVICE_NOT_FOUND", "device not found")
-        if not TIME_RE.match(str(data.get("time") or "")):
+        if not isinstance(data.get("time"), str) or not TIME_RE.match(data["time"]):
             raise DomainError("BAD_TIME", "time must be HH:MM")
         if data.get("action") not in ("on", "off"):
             raise DomainError("BAD_ACTION", "action must be on or off")
@@ -591,5 +647,6 @@ class SmartHome:
             "schedules": [{"id": s.id, "device_id": s.device_id, "time": s.time, "action": s.action}
                           for s in self.schedules],
             "logs": self.log.recent(log_limit),
+            "latest_critical": self.log.latest(Level.CRITICAL),
             "events": list(self.EVENTS),
         }

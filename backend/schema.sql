@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     action    TEXT NOT NULL CHECK (action IN ('on', 'off'))
 );
 
--- every decision / warning of the system (history across resets)
+-- every decision / warning of the system (cleared by "reset" and "factory reset")
 CREATE TABLE IF NOT EXISTS event_log (
     row_id     INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),

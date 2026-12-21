@@ -52,6 +52,13 @@ class EventLog:
     def recent(self, limit: int = 200) -> list[dict]:
         return [e.to_dict() for e in self.entries[-limit:]][::-1]
 
+    def latest(self, level: Level) -> Optional[dict]:
+        """Newest entry of `level` (for the dashboard banner), however old it is."""
+        for e in reversed(self.entries):
+            if e.level == level:
+                return e.to_dict()
+        return None
+
     def codes(self) -> list[str]:
         """Helper for tests: all codes in chronological order."""
         return [e.code for e in self.entries]

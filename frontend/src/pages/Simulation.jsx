@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { fmtTime, nameOf } from '../i18n.js'
+import { numOrBlank } from '../api.js'
 import { ICONS, LogList, PowerMeter, QueuePanel, StatusBadge } from '../components/common.jsx'
 import { ModeSwitch } from './Dashboard.jsx'
 
@@ -27,7 +28,8 @@ function EnvironmentForm({ state, t, lang, call }) {
   const edit = (key, v) => setEdits(prev => ({ ...prev, [key]: v }))
   const clearEdits = () => setEdits({})
   const submit = async () => {
-    const num = key => (key in edits && String(edits[key]).trim() !== '' ? Number(edits[key]) : undefined)
+    // untouched fields are not sent; an edited field left blank is sent as '' and rejected (HTTP 400)
+    const num = key => (key in edits ? numOrBlank(edits[key]) : undefined)
     const body = { outdoor_temperature: num('outdoor_temperature'), outdoor_humidity: num('outdoor_humidity'), rooms: {} }
     for (const r of state.rooms) {
       const temperature = num(roomKey(r.id, 'temperature'))
@@ -118,11 +120,11 @@ export default function Simulation(props) {
           <div className="card-title">⚡ {t('sim_power')}</div>
           <div className="row">
             <NumberField label={t('sim_runtime_capacity')} value={capacity} onChange={setCapacity} step={100} unit="W" />
-            <button className="btn primary" onClick={() => call('POST', '/sim/capacity', { watts: Number(capacity) })}>{t('apply')}</button>
+            <button className="btn primary" onClick={() => call('POST', '/sim/capacity', { watts: numOrBlank(capacity) })}>{t('apply')}</button>
           </div>
           <div className="row">
             <NumberField label={t('external_load')} value={load} onChange={setLoad} step={100} unit="W" />
-            <button className="btn primary" onClick={() => call('POST', '/sim/external-load', { watts: Number(load) })}>{t('apply')}</button>
+            <button className="btn primary" onClick={() => call('POST', '/sim/external-load', { watts: numOrBlank(load) })}>{t('apply')}</button>
           </div>
         </div>
       </div>

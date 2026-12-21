@@ -5,8 +5,9 @@ Rules with hysteresis (spec §3.5):
   * Dehumidifier ("dehumidifier"): ON when room humidity  > humid_on, OFF when < humid_off
 
 A rule only controls a device whose preset in the current mode is "auto".
-A manual operation blocks the rule until the next mode switch, except for a
-pet protected device in AWAY mode (pet protection > manual operation).
+A manual operation blocks the rule until the next mode switch, except that the
+rule still turns ON a pet protected device in AWAY mode (pet protection >
+manual operation).  The rule never turns OFF a manually locked device.
 """
 from __future__ import annotations
 
@@ -59,5 +60,12 @@ class RuleEngine:
                 if result in (Result.REJECTED_CAPACITY, Result.REJECTED_FAULT):
                     d.rule_retry_at = home.sim_time + RULE_RETRY_MINUTES
             elif value < off_t and d.status in (Status.ON, Status.REDUCED, Status.WAITING):
+                # the pet exception only lets the rule turn a device ON (spec §3.6);
+                # a manual lock still blocks the rule from turning it off
+                if d.manual_override:
+                    continue
+                # an active pet backup is kept running in AWAY mode (spec §3.8)
+                if d.backup_for is not None and home.mode == Mode.AWAY:
+                    continue
                 home.log.info("RULE_OFF", d, metric=attr, value=value, threshold=off_t)
                 home.turn_off(d, Source.RULE)

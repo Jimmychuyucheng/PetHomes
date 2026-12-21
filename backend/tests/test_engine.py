@@ -385,3 +385,118 @@ def test_update_running_device_stops_it(home):
     home.update_device("living-light", {"rated_power": 60})
     assert st(home, "living-light") == Status.OFF
     assert home.devices["living-light"].rated_power == 60
+
+
+# ------------------------------------------------- regression tests (review fixes)
+def test_rule_does_not_turn_off_manually_started_pet_device_in_away(home):
+    # §3.6: the pet exception lets the rule turn a locked device ON, never OFF
+    home.set_mode("away")
+    home.set_environment(rooms={"living": {"temperature": 26}})
+    home.manual_command("living-ac", "on")
+    home.advance(1)
+    assert st(home, "living-ac") == Status.ON
+    assert "RULE_OFF" not in codes(home)
+
+
+def test_rejected_manual_request_does_not_lock_device(home):
+    home.set_external_load(3400)
+    assert home.manual_command("bedroom-ac", "on") == "rejected_capacity"
+    assert not home.devices["bedroom-ac"].manual_override
+    home.set_external_load(0)
+    home.set_environment(rooms={"bedroom": {"temperature": 33}})
+    assert st(home, "bedroom-ac") == Status.ON   # the rule still controls it
+
+
+def test_manual_on_rejected_for_fault_then_rule_restarts_after_repair(home):
+    home.set_environment(rooms={"bedroom": {"temperature": 33}})
+    home.set_fault("bedroom-ac")
+    assert home.manual_command("bedroom-ac", "on") == "rejected_fault"
+    assert home.manual_command("bedroom-ac", "off") == "off"
+    assert not home.devices["bedroom-ac"].manual_override
+    home.repair("bedroom-ac")
+    assert st(home, "bedroom-ac") == Status.ON
+
+
+def test_backup_fault_is_reported_as_pet_backup_failed(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    assert home.devices["living-fan"].backup_for == "living-ac"
+    home.set_fault("living-fan")
+    assert codes(home)[-2:] == ["FAULT", "PET_BACKUP_FAILED"]
+
+
+def test_switching_away_again_keeps_backup_running(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    n = len(codes(home))
+    home.set_mode("away")
+    assert st(home, "living-fan") == Status.ON
+    assert home.devices["living-fan"].backup_for == "living-ac"
+    assert "DEVICE_OFF" not in codes(home)[n:]
+    assert "PET_BACKUP_ACTIVATED" not in codes(home)[n:]
+
+
+def test_schedule_does_not_turn_off_active_backup(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    home.add_schedule({"device_id": "living-fan", "time": "12:01", "action": "off"})
+    home.advance(1)
+    assert st(home, "living-fan") == Status.ON
+    assert "BACKUP_KEPT" in codes(home)
+
+
+def test_deleting_faulty_pet_device_releases_its_backup(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    home.delete_device("living-ac")
+    assert st(home, "living-fan") == Status.OFF
+    assert "BACKUP_RELEASED" in codes(home)
+
+
+def test_deleting_active_backup_is_reported(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    home.delete_device("living-fan")
+    assert codes(home)[-1] == "PET_BACKUP_FAILED"
+
+
+def test_editing_active_backup_restarts_it_as_backup(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    home.update_device("living-fan", {"rated_power": 80})
+    fan = home.devices["living-fan"]
+    assert "CONFIG_DEVICE_STOPPED" in codes(home)
+    assert fan.status == Status.ON and fan.backup_for == "living-ac" and fan.power == 80
+
+
+def test_changing_backup_of_faulty_device_switches_backup(home):
+    home.set_mode("away")
+    home.trigger_event("ac_failure")
+    home.update_device("living-ac", {"backup_device_id": "bedroom-ac"})
+    assert st(home, "living-fan") == Status.OFF
+    assert home.devices["bedroom-ac"].backup_for == "living-ac"
+    assert st(home, "bedroom-ac") == Status.ON
+
+
+def test_queued_backup_counts_as_failed_and_leaves_queue(home):
+    home.update_device("living-fan", {"deferrable": True})
+    home.set_mode("away")
+    home.set_external_load(3480)        # 20W left: the 60W fan can only be queued
+    home.trigger_event("ac_failure")
+    fan = home.devices["living-fan"]
+    assert fan.status == Status.OFF and fan.backup_for is None
+    assert codes(home)[-1] == "PET_BACKUP_FAILED"
+
+
+def test_room_update_is_logged(home):
+    home.update_room("living", {"name": "大客廳"})
+    assert codes(home)[-1] == "CONFIG_ROOM_UPDATED"
+
+
+def test_latest_critical_kept_beyond_log_page(home):
+    home.trigger_event("ac_failure")
+    for _ in range(250):
+        home.set_external_load(0)        # many info entries after the critical one
+    snap = home.snapshot(log_limit=200)
+    assert all(l["level"] != "critical" for l in snap["logs"])
+    assert snap["latest_critical"]["code"] == "FAULT"
