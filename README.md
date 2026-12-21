@@ -5,7 +5,7 @@ Smart Energy Management System for Pet-Friendly Homes
 
 本 README 即為專案規格文件（同內容另有 [`docs/規格文件.docx`](docs/規格文件.docx)／[`docs/規格文件.pdf`](docs/規格文件.pdf)），描述**實際已實作**的系統。所有行為都可以在網頁的「模擬控制面板」重現，第 4 章的每個測試情境也對應到 `backend/tests/` 內的自動化測試（共 47 個）。
 
-> **助教快速開始**：安裝 Python 3.10+ 與 Node.js 20.19+／22+ 後，在專案根目錄執行 `./start.sh`（Windows：`start.bat`），開啟 http://127.0.0.1:8000 ；測試介面在 http://127.0.0.1:8000/#sim 。詳見 [5. 執行方式](#5-執行方式how-to-run)。
+> **助教快速開始**：安裝 Python 3.10+ 與 Node.js 20.19+／22+ 後，在專案根目錄執行 `./start.sh`（Windows：`start.bat`），開啟 http://127.0.0.1:8000 ；測試介面在 http://127.0.0.1:8000/#sim 。詳見 [0. 執行方式](#0-執行方式how-to-run)。
 
 | 技術 | 說明 |
 | --- | --- |
@@ -14,12 +14,83 @@ Smart Energy Management System for Pet-Friendly Homes
 | 測試 | pytest（47 個自動化測試，對應測試指南的情境） |
 
 ## 目錄
+0. [執行方式（How to Run）](#0-執行方式how-to-run)
 1. [問題與範圍（Problem & Scope）](#1-問題與範圍problem--scope)
 2. [系統架構與領域模型（System Architecture & Domain Model）](#2-系統架構與領域模型system-architecture--domain-model)
 3. [行為規格（Behavior Specification）](#3-行為規格behavior-specification)
 4. [測試指南（Testing Guide）](#4-測試指南testing-guide)
-5. [執行方式（How to Run）](#5-執行方式how-to-run)
-6. [專案結構](#6-專案結構)
+5. [專案結構](#5-專案結構)
+
+## 0. 執行方式（How to Run）
+
+### 0.1 需要的軟體
+
+- Python 3.10 以上
+- Node.js 20.19 以上或 22 以上（含 npm）
+- 瀏覽器（Chrome、Edge、Firefox、Safari 皆可）
+
+### 0.2 一鍵啟動
+
+在專案根目錄執行（會建立 .venv、安裝依賴、建置前端並啟動）：
+
+macOS／Linux：`./start.sh`　　Windows：`start.bat`
+
+開發模式（前端熱更新）：後端照 0.3 啟動，另開終端機 `cd frontend && npm run dev`，開啟 http://localhost:5173（`/api` 會自動轉送到 8000）。
+
+### 0.3 手動安裝與啟動
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate        （Windows：.venv\Scripts\activate）
+pip install -r requirements.txt
+cd ../frontend
+npm install
+npm run build
+cd ../backend
+python -m app
+```
+
+### 0.4 設定
+
+| 環境變數 | 預設 | 說明 |
+| --- | --- | --- |
+| PORT | 8000 | 後端埠號 |
+| HOST | 127.0.0.1 | 監聽位址 |
+| PETHOME_DB | backend/data/pethome.db | SQLite 資料庫檔案路徑 |
+
+### 0.5 初始化資料
+
+不需要手動步驟：第一次啟動時會依 backend/schema.sql 建立資料庫，並寫入 backend/app/seed.py 的預設住宅。要回到預設資料，可以在模擬面板按「恢復原廠設定並重置」，或刪除 backend/data/pethome.db 後重新啟動。
+
+### 0.6 使用網頁與測試介面
+
+| 頁面 | 網址 |
+| --- | --- |
+| 主控台 | http://127.0.0.1:8000/#dashboard |
+| 模擬控制面板（測試介面） | http://127.0.0.1:8000/#sim |
+| 設定 | http://127.0.0.1:8000/#settings |
+| 決策紀錄 | http://127.0.0.1:8000/#logs |
+| API 文件（Swagger） | http://127.0.0.1:8000/docs |
+
+### 0.7 執行自動化測試
+
+```bash
+cd backend
+python -m pytest -q
+```
+
+預期 47 passed。
+
+### 0.8 畫面
+
+![figure 3](docs/images/figure3.png)
+
+*圖 3　主控台（熱浪＋住戶返家之後）*
+
+![figure 4](docs/images/figure4.png)
+
+*圖 4　模擬控制面板*
 
 ## 1. 問題與範圍（Problem & Scope）
 
@@ -535,78 +606,7 @@ Smart Energy Management System for Pet-Friendly Homes
 | **預期行為** | 右上角時間每秒前進 5 分鐘，房間溫度持續下降，冷氣到門檻後自動關閉；取消勾選即停止 |
 | **自動化測試** | （手動測試） |
 
-## 5. 執行方式（How to Run）
-
-### 5.1 需要的軟體
-
-- Python 3.10 以上
-- Node.js 20.19 以上或 22 以上（含 npm）
-- 瀏覽器（Chrome、Edge、Firefox、Safari 皆可）
-
-### 5.2 一鍵啟動
-
-在專案根目錄執行（會建立 .venv、安裝依賴、建置前端並啟動）：
-
-macOS／Linux：`./start.sh`　　Windows：`start.bat`
-
-開發模式（前端熱更新）：後端照 5.3 啟動，另開終端機 `cd frontend && npm run dev`，開啟 http://localhost:5173（`/api` 會自動轉送到 8000）。
-
-### 5.3 手動安裝與啟動
-
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate        （Windows：.venv\Scripts\activate）
-pip install -r requirements.txt
-cd ../frontend
-npm install
-npm run build
-cd ../backend
-python -m app
-```
-
-### 5.4 設定
-
-| 環境變數 | 預設 | 說明 |
-| --- | --- | --- |
-| PORT | 8000 | 後端埠號 |
-| HOST | 127.0.0.1 | 監聽位址 |
-| PETHOME_DB | backend/data/pethome.db | SQLite 資料庫檔案路徑 |
-
-### 5.5 初始化資料
-
-不需要手動步驟：第一次啟動時會依 backend/schema.sql 建立資料庫，並寫入 backend/app/seed.py 的預設住宅。要回到預設資料，可以在模擬面板按「恢復原廠設定並重置」，或刪除 backend/data/pethome.db 後重新啟動。
-
-### 5.6 使用網頁與測試介面
-
-| 頁面 | 網址 |
-| --- | --- |
-| 主控台 | http://127.0.0.1:8000/#dashboard |
-| 模擬控制面板（測試介面） | http://127.0.0.1:8000/#sim |
-| 設定 | http://127.0.0.1:8000/#settings |
-| 決策紀錄 | http://127.0.0.1:8000/#logs |
-| API 文件（Swagger） | http://127.0.0.1:8000/docs |
-
-### 5.7 執行自動化測試
-
-```bash
-cd backend
-python -m pytest -q
-```
-
-預期 47 passed。
-
-### 5.8 畫面
-
-![figure 3](docs/images/figure3.png)
-
-*圖 3　主控台（熱浪＋住戶返家之後）*
-
-![figure 4](docs/images/figure4.png)
-
-*圖 4　模擬控制面板*
-
-## 6. 專案結構
+## 5. 專案結構
 ```
 backend/
   app/
