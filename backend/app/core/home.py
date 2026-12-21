@@ -31,6 +31,33 @@ class DomainError(Exception):
         self.status = status
 
 
+def _to_int(value, code: str, message: str) -> int:
+    """Parse an integer input; anything else (text, 1.5, true ...) is a 400 error."""
+    if isinstance(value, bool):
+        raise DomainError(code, message)
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise DomainError(code, message)
+        return int(value)
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        raise DomainError(code, message)
+
+
+def _to_float(value, code: str, message: str) -> float:
+    """Parse a numeric input; text, booleans, NaN and infinity are a 400 error."""
+    if isinstance(value, bool):
+        raise DomainError(code, message)
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise DomainError(code, message)
+    if v != v or v in (float("inf"), float("-inf")):
+        raise DomainError(code, message)
+    return v
+
+
 class SmartHome:
     def __init__(self, config: dict):
         self.log = EventLog(lambda: self.sim_time)
@@ -197,7 +224,8 @@ class SmartHome:
             return
         b.backup_for = d.id
         if b.running:
-            b.source = Source.SYSTEM
+            # keep the original source: a device started by the user stays on
+            # when the backup is released (spec §3.8: only system-started backups are turned off)
             self.log.critical("PET_BACKUP_ACTIVATED", b, **names)
             return
         result = self.power.request_on(b, Source.SYSTEM)
@@ -352,7 +380,7 @@ class SmartHome:
             out["name_en"] = str(data.get("name_en") or "").strip()
         for k, lo, hi in (("init_temperature", -10, 50), ("init_humidity", 0, 100)):
             if data.get(k) is not None:
-                v = float(data[k])
+                v = _to_float(data[k], "BAD_VALUE", f"{k} must be a number")
                 if not lo <= v <= hi:
                     raise DomainError("BAD_VALUE", f"{k} out of range")
                 out[k] = v
@@ -397,30 +425,30 @@ class SmartHome:
             raise DomainError("ROOM_NOT_FOUND", "room not found")
         if merged.get("type") not in DEVICE_TYPES:
             raise DomainError("BAD_TYPE", f"type must be one of {', '.join(DEVICE_TYPES)}")
-        try:
-            merged["rated_power"] = int(merged.get("rated_power"))
-        except (TypeError, ValueError):
+        if merged.get("rated_power") in ("", None):
             raise DomainError("BAD_POWER", "rated_power is required")
+        merged["rated_power"] = _to_int(merged["rated_power"], "BAD_POWER", "rated_power must be an integer")
         if not 1 <= merged["rated_power"] <= 20000:
             raise DomainError("BAD_POWER", "rated_power must be 1..20000 W")
         rp = merged.get("reduced_power")
         if rp in ("", None):
             merged["reduced_power"] = None
         else:
-            rp = int(rp)
+            rp = _to_int(rp, "BAD_REDUCED_POWER", "reduced_power must be an integer")
             if not 1 <= rp < merged["rated_power"]:
                 raise DomainError("BAD_REDUCED_POWER", "reduced_power must be smaller than rated_power")
             merged["reduced_power"] = rp
-        merged["priority"] = int(merged.get("priority") or 3)
+        pr = merged.get("priority")
+        merged["priority"] = 3 if pr in ("", None) else _to_int(pr, "BAD_PRIORITY", "priority must be 1..5")
         if not MIN_PRIORITY <= merged["priority"] <= MAX_PRIORITY:
             raise DomainError("BAD_PRIORITY", "priority must be 1..5")
         for k in ("interruptible", "deferrable", "pet_protected"):
             merged[k] = bool(merged.get(k, False))
         cm = merged.get("cycle_minutes")
-        if cm in ("", None, 0):
+        if cm in ("", None):
             merged["cycle_minutes"] = None
         else:
-            cm = int(cm)
+            cm = _to_int(cm, "BAD_CYCLE", "cycle_minutes must be 1..1440")
             if not 1 <= cm <= 1440:
                 raise DomainError("BAD_CYCLE", "cycle_minutes must be 1..1440")
             merged["cycle_minutes"] = cm
@@ -473,7 +501,10 @@ class SmartHome:
         except ValueError:
             raise DomainError("BAD_MODE", f"unknown mode {mode}")
         mc = self.modes[m]
-        vals = {k: float(data.get(k, getattr(mc, k))) for k in ("temp_on", "temp_off", "humid_on", "humid_off")}
+        vals = {}
+        for k in ("temp_on", "temp_off", "humid_on", "humid_off"):
+            v = data.get(k)
+            vals[k] = getattr(mc, k) if v is None else _to_float(v, "BAD_THRESHOLD", f"{k} must be a number")
         if vals["temp_off"] >= vals["temp_on"]:
             raise DomainError("BAD_THRESHOLD", "temp_off must be lower than temp_on")
         if vals["humid_off"] >= vals["humid_on"]:

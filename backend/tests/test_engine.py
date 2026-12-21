@@ -199,9 +199,11 @@ def test_pet_protected_never_reduced_or_shed(home):
 def test_capacity_drop_resolves_overload(home):
     home.trigger_event("heat_wave")  # 2280
     home.set_capacity(2000)
+    overload = [e for e in home.log.entries if e.code == "OVERLOAD_DETECTED"][-1]
+    assert (overload.params["usage"], overload.params["capacity"]) == (2280, 2000)
     # reduce bedroom AC (prio 3) to 500 -> 1780 OK
     assert st(home, "bedroom-ac") == Status.REDUCED
-    assert home.power.usage() <= 2000
+    assert home.power.usage() == 1780
     home.set_capacity(3500)
     assert st(home, "bedroom-ac") == Status.ON   # restored
     assert "RESTORED" in codes(home)
@@ -220,10 +222,16 @@ def test_overload_unresolved_critical(home):
 def test_power_surge_event(home):
     home.trigger_event("heat_wave")
     home.trigger_event("power_surge")  # +1500 -> 3780 > 3500
-    assert home.power.usage() <= home.capacity
-    assert "OVERLOAD_DETECTED" in codes(home)
+    assert home.external_load == 1500
+    overload = [e for e in home.log.entries if e.code == "OVERLOAD_DETECTED"][-1]
+    assert overload.params["usage"] == 3780
+    assert st(home, "bedroom-ac") == Status.REDUCED
+    assert home.power.usage() == 3280
+    assert st(home, "living-ac") == Status.ON
     home.trigger_event("surge_end")
     assert home.external_load == 0
+    assert st(home, "bedroom-ac") == Status.ON
+    assert codes(home)[-1] == "RESTORED"
 
 
 # ---------------------------------------------------------------- T5 faults
@@ -268,6 +276,18 @@ def test_fault_in_home_mode_has_no_backup(home):
     assert st(home, "living-fan") == Status.ON
 
 
+def test_manually_started_backup_stays_on_when_released(home):
+    # spec 3.8: a released backup is turned off only if the system started it
+    home.set_mode("away")
+    home.manual_command("living-fan", "on")
+    home.trigger_event("ac_failure")
+    assert home.devices["living-fan"].backup_for == "living-ac"
+    home.repair("living-ac")
+    assert st(home, "living-fan") == Status.ON
+    assert home.devices["living-fan"].backup_for is None
+    assert "BACKUP_RELEASED" not in codes(home)
+
+
 def test_backup_fails_when_fan_faulty(home):
     home.set_mode("away")
     home.set_fault("living-fan")
@@ -292,11 +312,14 @@ def test_return_home_event(home):
     home.trigger_event("return_home")
     assert st(home, "rice-cooker") == Status.ON
     assert st(home, "microwave") == Status.ON
+    assert st(home, "bedroom-ac") == Status.OFF       # shed so the microwave could start
     assert st(home, "washer") == Status.WAITING
-    assert home.power.usage() <= home.capacity
-    home.advance(10)
+    assert home.power.usage() == 3180
+    for _ in range(10):
+        home.advance(1)
+        assert home.power.usage() <= home.capacity
     assert st(home, "washer") == Status.ON
-    assert home.power.usage() <= home.capacity
+    assert st(home, "bedroom-ac") == Status.REDUCED   # comes back reduced
 
 
 def test_usage_never_exceeds_capacity_during_long_run(home):
@@ -333,6 +356,29 @@ def test_config_validation(home):
     assert home.manual_command(d.id, "on") == "accepted"
     home.delete_device(d.id)
     assert d.id not in home.devices
+
+
+@pytest.mark.parametrize("field, value", [
+    ("priority", 0), ("priority", 6), ("priority", "abc"), ("priority", 2.5),
+    ("reduced_power", "abc"), ("rated_power", "abc"), ("rated_power", True),
+    ("cycle_minutes", 0), ("cycle_minutes", "abc"),
+])
+def test_device_field_validation(home, field, value):
+    data = {"name": "x", "room_id": "living", "type": "other", "rated_power": 100, field: value}
+    with pytest.raises(DomainError):
+        home.add_device(data)
+
+
+def test_mode_threshold_validation(home):
+    before = home.export_config()["modes"]["home"]
+    with pytest.raises(DomainError):
+        home.update_mode_config("home", {"temp_on": "abc"})
+    assert home.export_config()["modes"]["home"] == before
+
+
+def test_room_field_validation(home):
+    with pytest.raises(DomainError):
+        home.add_room({"name": "書房", "init_temperature": "abc"})
 
 
 def test_update_running_device_stops_it(home):

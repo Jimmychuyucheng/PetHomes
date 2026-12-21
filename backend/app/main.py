@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -95,6 +96,15 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
     @app.exception_handler(DomainError)
     async def domain_error(_: Request, exc: DomainError):
         return JSONResponse(status_code=exc.status, content={"error": exc.code, "message": exc.message})
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        # spec §3.10: invalid input is answered with HTTP 400 and a readable message
+        parts = []
+        for e in exc.errors():
+            field = ".".join(str(x) for x in e.get("loc", ()) if x != "body")
+            parts.append(f"{field}: {e.get('msg')}" if field else str(e.get("msg")))
+        return JSONResponse(status_code=400, content={"error": "BAD_REQUEST", "message": "; ".join(parts)})
 
     def run(fn, save=False, **extra):
         with service.lock:
