@@ -42,6 +42,35 @@ def test_errors(client):
     assert client.delete("/api/rooms/living").status_code == 409
 
 
+def test_bad_input_is_400_not_500(tmp_path):
+    client = TestClient(create_app(str(tmp_path / "v.db")), raise_server_exceptions=False)
+    cases = [
+        ("POST", "/api/devices", {"name": "x", "room_id": "living", "type": "other", "rated_power": 100, "priority": "abc"}),
+        ("POST", "/api/devices", {"name": "x", "room_id": "living", "type": "other", "rated_power": 100, "priority": 0}),
+        ("POST", "/api/rooms", {"name": "x", "init_temperature": "abc"}),
+        ("PUT", "/api/modes/home", {"temp_on": "abc"}),
+        ("POST", "/api/sim/capacity", {"watts": 2500.5}),
+        ("POST", "/api/sim/external-load", {"watts": "abc"}),
+        ("POST", "/api/sim/advance", {}),
+    ]
+    for method, path, body in cases:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 400, (path, body, r.status_code)
+        assert r.json()["message"]
+
+
+def test_reset_clears_stored_event_log(tmp_path):
+    import sqlite3
+    db = str(tmp_path / "log.db")
+    client = TestClient(create_app(db))
+    client.post("/api/sim/events/heat_wave")
+    client.post("/api/sim/events/power_surge")
+    for factory in (False, True):
+        state = client.post("/api/sim/reset", json={"factory": factory}).json()["state"]
+        stored = sqlite3.connect(db).execute("SELECT code FROM event_log ORDER BY row_id").fetchall()
+        assert [c for (c,) in stored] == [l["code"] for l in reversed(state["logs"])]
+
+
 def test_config_persisted(tmp_path):
     db = str(tmp_path / "p.db")
     c1 = TestClient(create_app(db))

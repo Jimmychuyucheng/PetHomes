@@ -9,7 +9,7 @@ Smart Energy Management System for Pet-Friendly Homes
 | --- | --- |
 | 後端 | Python 3.10+、FastAPI、SQLite（內建 `sqlite3`） |
 | 前端 | Node.js 20.19+ 或 22+、React 19、Vite |
-| 測試 | pytest（34 個自動化測試，對應測試指南的情境） |
+| 測試 | pytest（52 個自動化測試，對應測試指南的情境） |
 
 ---
 
