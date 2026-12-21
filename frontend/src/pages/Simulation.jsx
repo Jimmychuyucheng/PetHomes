@@ -18,23 +18,24 @@ function NumberField({ label, value, onChange, step = 1, unit }) {
 }
 
 function EnvironmentForm({ state, t, lang, call }) {
-  const [form, setForm] = useState(null)
-  // Initialise (and re-initialise after a reset) from the server state.
-  const resetForm = () => setForm({
-    outdoor_temperature: state.outdoor.temperature,
-    outdoor_humidity: state.outdoor.humidity,
-    rooms: Object.fromEntries(state.rooms.map(r => [r.id, { temperature: r.temperature, humidity: r.humidity }])),
-  })
-  useEffect(resetForm, [state.rooms.length]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (!form) return null
-  const setRoom = (id, k, v) => setForm(f => ({ ...f, rooms: { ...f.rooms, [id]: { ...f.rooms[id], [k]: v } } }))
+  // Only the fields the user has edited are kept here; every other field shows
+  // the current server value, and "Apply" sends only the edited fields, so
+  // values that changed meanwhile (events, time, reset) are never overwritten.
+  const [edits, setEdits] = useState({})
+  const roomKey = (id, k) => `room:${id}:${k}`
+  const valueOf = (key, current) => (key in edits ? edits[key] : current)
+  const edit = (key, v) => setEdits(prev => ({ ...prev, [key]: v }))
+  const clearEdits = () => setEdits({})
   const submit = async () => {
-    const body = {
-      outdoor_temperature: Number(form.outdoor_temperature),
-      outdoor_humidity: Number(form.outdoor_humidity),
-      rooms: Object.fromEntries(Object.entries(form.rooms).map(([id, v]) => [id, { temperature: Number(v.temperature), humidity: Number(v.humidity) }])),
+    const num = key => (key in edits && String(edits[key]).trim() !== '' ? Number(edits[key]) : undefined)
+    const body = { outdoor_temperature: num('outdoor_temperature'), outdoor_humidity: num('outdoor_humidity'), rooms: {} }
+    for (const r of state.rooms) {
+      const temperature = num(roomKey(r.id, 'temperature'))
+      const humidity = num(roomKey(r.id, 'humidity'))
+      if (temperature !== undefined || humidity !== undefined) body.rooms[r.id] = { temperature, humidity }
     }
-    await call('POST', '/sim/environment', body)
+    const res = await call('POST', '/sim/environment', body)
+    if (res) clearEdits()   // keep the edits when the server rejected them, so they can be fixed
   }
   return (
     <div className="card">
@@ -44,15 +45,15 @@ function EnvironmentForm({ state, t, lang, call }) {
         <tbody>
           <tr>
             <td>{t('outdoor')}</td>
-            <td><input type="number" step="0.5" value={form.outdoor_temperature} onChange={e => setForm({ ...form, outdoor_temperature: e.target.value })} /></td>
-            <td><input type="number" step="1" value={form.outdoor_humidity} onChange={e => setForm({ ...form, outdoor_humidity: e.target.value })} /></td>
+            <td><input type="number" step="0.5" value={valueOf('outdoor_temperature', state.outdoor.temperature)} onChange={e => edit('outdoor_temperature', e.target.value)} /></td>
+            <td><input type="number" step="1" value={valueOf('outdoor_humidity', state.outdoor.humidity)} onChange={e => edit('outdoor_humidity', e.target.value)} /></td>
             <td className="muted small">{state.outdoor.temperature}°C / {state.outdoor.humidity}%</td>
           </tr>
-          {state.rooms.map(r => form.rooms[r.id] && (
+          {state.rooms.map(r => (
             <tr key={r.id}>
               <td>{nameOf(r, lang)}</td>
-              <td><input type="number" step="0.5" value={form.rooms[r.id].temperature} onChange={e => setRoom(r.id, 'temperature', e.target.value)} /></td>
-              <td><input type="number" step="1" value={form.rooms[r.id].humidity} onChange={e => setRoom(r.id, 'humidity', e.target.value)} /></td>
+              <td><input type="number" step="0.5" value={valueOf(roomKey(r.id, 'temperature'), r.temperature)} onChange={e => edit(roomKey(r.id, 'temperature'), e.target.value)} /></td>
+              <td><input type="number" step="1" value={valueOf(roomKey(r.id, 'humidity'), r.humidity)} onChange={e => edit(roomKey(r.id, 'humidity'), e.target.value)} /></td>
               <td className="muted small">{r.temperature.toFixed(1)}°C / {r.humidity.toFixed(1)}%</td>
             </tr>
           ))}
@@ -60,7 +61,7 @@ function EnvironmentForm({ state, t, lang, call }) {
       </table>
       <div className="row">
         <button className="btn primary" onClick={submit}>{t('apply')}</button>
-        <button className="btn" onClick={resetForm}>↺ now</button>
+        <button className="btn" onClick={clearEdits}>↺ now</button>
       </div>
     </div>
   )
