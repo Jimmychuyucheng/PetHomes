@@ -13,3 +13,7 @@ export async function api(method, path, body) {
   }
   return data
 }
+
+// Numeric form field -> request value.  A blank field is sent as '' (not 0), so the
+// backend answers HTTP 400 "missing value" instead of silently storing 0 (spec §3.10).
+export const numOrBlank = v => (String(v ?? '').trim() === '' ? '' : Number(v))

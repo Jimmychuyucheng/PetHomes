@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { nameOf } from '../i18n.js'
 import { ICONS } from '../components/common.jsx'
+import { numOrBlank } from '../api.js'
 
 const TYPES = ['ac', 'dehumidifier', 'fan', 'light', 'washer', 'rice_cooker', 'microwave', 'feeder', 'other']
 const MODES = ['away', 'home', 'sleep']
@@ -13,7 +14,7 @@ function CapacitySettings({ state, t, call }) {
       <div className="card-title">⚡ {t('set_capacity')}</div>
       <div className="row">
         <input type="number" step="100" value={w} onChange={e => setW(e.target.value)} /> W
-        <button className="btn primary" onClick={() => call('PUT', '/settings/capacity', { watts: Number(w) })}>{t('save')}</button>
+        <button className="btn primary" onClick={() => call('PUT', '/settings/capacity', { watts: numOrBlank(w) })}>{t('save')}</button>
       </div>
     </div>
   )
@@ -22,7 +23,7 @@ function CapacitySettings({ state, t, call }) {
 function RoomRow({ room, t, call, onDone }) {
   const [f, setF] = useState(room)
   const save = async () => {
-    const body = { name: f.name, name_en: f.name_en, init_temperature: Number(f.init_temperature), init_humidity: Number(f.init_humidity) }
+    const body = { name: f.name, name_en: f.name_en, init_temperature: numOrBlank(f.init_temperature), init_humidity: numOrBlank(f.init_humidity) }
     const r = room.id ? await call('PUT', `/rooms/${room.id}`, body) : await call('POST', '/rooms', body)
     if (r && onDone) onDone()
   }
@@ -50,7 +51,7 @@ function RoomsSettings({ state, t, call }) {
       <table className="table">
         <thead><tr><th>{t('name')}</th><th>{t('name_en')}</th><th>{t('init_temperature')} (°C)</th><th>{t('init_humidity')} (%)</th><th>{t('actions')}</th></tr></thead>
         <tbody>
-          {state.rooms.map(r => <RoomRow key={r.id + r.name + r.name_en} room={r} t={t} call={call} />)}
+          {state.rooms.map(r => <RoomRow key={[r.id, r.name, r.name_en, r.init_temperature, r.init_humidity].join('|')} room={r} t={t} call={call} />)}
           <RoomRow key={`new-${adding}`} room={{ id: null, name: '', name_en: '', init_temperature: 28, init_humidity: 60 }}
             t={t} call={call} onDone={() => setAdding(a => a + 1)} />
         </tbody>
@@ -71,7 +72,7 @@ function DeviceForm({ device, state, t, lang, call, onClose }) {
   const save = async () => {
     const body = {
       name: f.name, name_en: f.name_en, room_id: f.room_id, type: f.type,
-      rated_power: Number(f.rated_power),
+      rated_power: numOrBlank(f.rated_power),
       reduced_power: f.reduced_power === '' ? null : Number(f.reduced_power),
       interruptible: f.interruptible, deferrable: f.deferrable, priority: Number(f.priority),
       pet_protected: f.pet_protected,
@@ -174,16 +175,25 @@ function DevicesSettings({ state, t, lang, call }) {
 function ModesSettings({ state, t, lang, call }) {
   const [mode, setMode] = useState(state.mode)
   const [f, setF] = useState(null)
-  useEffect(() => { setF(JSON.parse(JSON.stringify(state.modes[mode]))) }, [mode]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Reload the form when the mode tab changes or when the saved values change on the server
+  // (device deleted, factory reset ...); the 1 s polling alone does not reset unsaved edits.
+  const serverCfg = JSON.stringify(state.modes[mode])
+  useEffect(() => { setF(JSON.parse(serverCfg)) }, [mode, serverCfg])
   if (!f) return null
   const setPreset = (id, v) => setF(prev => {
     const presets = { ...prev.presets }
     if (v === '') delete presets[id]; else presets[id] = v
     return { ...prev, presets }
   })
-  const save = () => call('PUT', `/modes/${mode}`, {
-    temp_on: Number(f.temp_on), temp_off: Number(f.temp_off), humid_on: Number(f.humid_on), humid_off: Number(f.humid_off), presets: f.presets,
-  })
+  const save = () => {
+    // only send presets of devices that still exist
+    const ids = new Set(state.devices.map(d => d.id))
+    const presets = Object.fromEntries(Object.entries(f.presets).filter(([id]) => ids.has(id)))
+    return call('PUT', `/modes/${mode}`, {
+      temp_on: numOrBlank(f.temp_on), temp_off: numOrBlank(f.temp_off),
+      humid_on: numOrBlank(f.humid_on), humid_off: numOrBlank(f.humid_off), presets,
+    })
+  }
   return (
     <div className="card">
       <div className="card-title">🧭 {t('set_modes')}</div>
@@ -222,6 +232,8 @@ function ModesSettings({ state, t, lang, call }) {
 function SchedulesSettings({ state, t, lang, call }) {
   const [f, setF] = useState({ device_id: state.devices[0]?.id || '', time: '08:00', action: 'on' })
   const dev = id => state.devices.find(d => d.id === id)
+  // fall back to the first device when the selected one was deleted
+  const deviceId = dev(f.device_id) ? f.device_id : (state.devices[0]?.id || '')
   return (
     <div className="card">
       <div className="card-title">📅 {t('set_schedules')}</div>
@@ -238,13 +250,13 @@ function SchedulesSettings({ state, t, lang, call }) {
           ))}
           <tr>
             <td><input type="time" value={f.time} onChange={e => setF({ ...f, time: e.target.value })} /></td>
-            <td><select value={f.device_id} onChange={e => setF({ ...f, device_id: e.target.value })}>
+            <td><select value={deviceId} onChange={e => setF({ ...f, device_id: e.target.value })}>
               {state.devices.map(d => <option key={d.id} value={d.id}>{nameOf(d, lang)}</option>)}
             </select></td>
             <td><select value={f.action} onChange={e => setF({ ...f, action: e.target.value })}>
               <option value="on">{t('turn_on')}</option><option value="off">{t('turn_off')}</option>
             </select></td>
-            <td><button className="btn small primary" onClick={() => call('POST', '/schedules', f)}>{t('add')}</button></td>
+            <td><button className="btn small primary" onClick={() => call('POST', '/schedules', { ...f, device_id: deviceId })}>{t('add')}</button></td>
           </tr>
         </tbody>
       </table>

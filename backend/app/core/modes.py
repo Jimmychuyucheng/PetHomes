@@ -43,6 +43,8 @@ class ModeManager:
             d = home.devices.get(d_id)
             if d is None or action != "off":
                 continue
+            if d.backup_for is not None and mode == Mode.AWAY:
+                continue  # an active pet backup stays on (only possible when AWAY -> AWAY)
             if d.status in (Status.ON, Status.REDUCED, Status.WAITING):
                 home.power.stop(d)
                 d.source = Source.MODE

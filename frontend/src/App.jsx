@@ -8,6 +8,8 @@ import Logs from './pages/Logs.jsx'
 
 const TABS = ['dashboard', 'sim', 'settings', 'logs']
 const POLL_MS = 1000
+// the decision log page shows the whole in-memory history; other pages only need the newest entries
+const LOG_LIMIT = { logs: 2000 }
 
 export default function App() {
   const [lang, setLang] = useState(() => localStorage.getItem('lang') || 'zh')
@@ -18,6 +20,9 @@ export default function App() {
   const [speed, setSpeed] = useState(1)
   const [offline, setOffline] = useState(false)
   const busy = useRef(false)
+  const autoBusy = useRef(false)
+  const tabRef = useRef(tab)
+  tabRef.current = tab
   const t = useMemo(() => makeT(lang), [lang])
 
   useEffect(() => { localStorage.setItem('lang', lang); document.documentElement.lang = lang === 'en' ? 'en' : 'zh-Hant' }, [lang])
@@ -29,8 +34,13 @@ export default function App() {
   }, [])
 
   const refresh = useCallback(async () => {
-    try { setState(await api('GET', '/state')); setOffline(false) } catch { setOffline(true) }
+    try {
+      setState(await api('GET', `/state?logs=${LOG_LIMIT[tabRef.current] || 200}`))
+      setOffline(false)
+    } catch { setOffline(true) }
   }, [])
+
+  useEffect(() => { refresh() }, [tab, refresh])
 
   useEffect(() => {
     refresh()
@@ -67,9 +77,20 @@ export default function App() {
   }, [notify, t])
 
   // Auto run: advance the simulated clock `speed` minutes every second.
+  // A tick is skipped while the previous request is still running, and auto run
+  // stops on an error instead of repeating the same error toast every second.
   useEffect(() => {
     if (!autoRun) return
-    const id = setInterval(() => call('POST', '/sim/advance', { minutes: speed }, { quiet: true }), 1000)
+    const id = setInterval(async () => {
+      if (autoBusy.current) return
+      autoBusy.current = true
+      try {
+        const res = await call('POST', '/sim/advance', { minutes: speed }, { quiet: true })
+        if (!res) setAutoRun(false)
+      } finally {
+        autoBusy.current = false
+      }
+    }, 1000)
     return () => clearInterval(id)
   }, [autoRun, speed, call])
 

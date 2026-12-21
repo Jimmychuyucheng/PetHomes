@@ -3,7 +3,7 @@ Smart Energy Management System for Pet-Friendly Homes
 
 人本程式設計 期末專題｜組員：113502518 朱禹澄、113502542 梁湘琪｜原始碼：https://github.com/Jimmychuyucheng/PetHomes
 
-本 README 即為專案規格文件（同內容另有 [`docs/規格文件.docx`](docs/規格文件.docx)／[`docs/規格文件.pdf`](docs/規格文件.pdf)），描述**實際已實作**的系統。所有行為都可以在網頁的「模擬控制面板」重現，第 4 章的每個測試情境也對應到 `backend/tests/` 內的自動化測試（共 47 個）。
+本 README 即為專案規格文件（同內容另有 [`docs/規格文件.docx`](docs/規格文件.docx)／[`docs/規格文件.pdf`](docs/規格文件.pdf)），描述**實際已實作**的系統。所有行為都可以在網頁的「模擬控制面板」重現，第 4 章的每個測試情境也對應到 `backend/tests/` 內的自動化測試（共 63 個）。
 
 > **助教快速開始**：安裝 Python 3.10+ 與 Node.js 20.19+／22+ 後，在專案根目錄執行 `./start.sh`（Windows：`start.bat`），開啟 http://127.0.0.1:8000 ；測試介面在 http://127.0.0.1:8000/#sim 。詳見 [0. 執行方式](#0-執行方式how-to-run)。
 
@@ -11,7 +11,7 @@ Smart Energy Management System for Pet-Friendly Homes
 | --- | --- |
 | 後端 | Python 3.10+、FastAPI、SQLite（內建 `sqlite3`） |
 | 前端 | Node.js 20.19+ 或 22+、React 19、Vite |
-| 測試 | pytest（47 個自動化測試，對應測試指南的情境） |
+| 測試 | pytest（63 個自動化測試，對應測試指南的情境） |
 
 ## 目錄
 0. [執行方式（How to Run）](#0-執行方式how-to-run)
@@ -80,7 +80,7 @@ cd backend
 python -m pytest -q
 ```
 
-預期 47 passed。
+預期 63 passed。
 
 ### 0.8 畫面
 
@@ -343,7 +343,7 @@ python -m pytest -q
 
 所有測試都在「模擬控制面板」（http://127.0.0.1:8000/#sim）進行。除非另外註明，每個情境都從「重置為初始狀態」開始（若先前改過設定，請改按「恢復原廠設定並重置」）。結果可在同頁的用電、電器狀態、延遲佇列與即時紀錄看到，也可切到主控台觀察。「事件」指模擬面板「觸發事件」區的按鈕；「環境」指「環境數值」表格（改好數值後按「套用」）。
 
-自動化測試：在 backend 資料夾執行 python -m pytest -q，47 個測試涵蓋以下所有情境（表中最後一欄為對應的測試名稱）。
+自動化測試：在 backend 資料夾執行 python -m pytest -q，63 個測試涵蓋以下所有情境（表中最後一欄為對應的測試名稱）。
 
 #### T1 初始狀態與重置
 

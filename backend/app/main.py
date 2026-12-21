@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt
 
 from .core.home import DomainError, SmartHome
 from .db import Database
@@ -39,7 +39,13 @@ class Service:
     def save(self):
         self.db.save_config(self.home.export_config())
 
+    def reset(self):
+        # spec §3.10: reset clears the log, including the history in event_log
+        self.db.clear_log()
+        self.home.reset()
+
     def factory_reset(self):
+        self.db.clear_log()
         self.db.save_config(default_config())
         self.home.log.listener = None
         self.home.load_config(self.db.load_config())
@@ -57,11 +63,11 @@ class ModeIn(BaseModel):
 
 
 class WattsIn(BaseModel):
-    watts: int
+    watts: StrictInt  # text, decimals and booleans are a 400 error (spec §3.10)
 
 
 class MinutesIn(BaseModel):
-    minutes: int
+    minutes: StrictInt
 
 
 class TimeIn(BaseModel):
@@ -69,22 +75,22 @@ class TimeIn(BaseModel):
 
 
 class RoomEnv(BaseModel):
-    temperature: Optional[float] = None
-    humidity: Optional[float] = None
+    temperature: Optional[StrictFloat] = None
+    humidity: Optional[StrictFloat] = None
 
 
 class EnvIn(BaseModel):
-    outdoor_temperature: Optional[float] = None
-    outdoor_humidity: Optional[float] = None
+    outdoor_temperature: Optional[StrictFloat] = None
+    outdoor_humidity: Optional[StrictFloat] = None
     rooms: dict[str, RoomEnv] = {}
 
 
 class FaultIn(BaseModel):
-    fault: bool
+    fault: StrictBool
 
 
 class ResetIn(BaseModel):
-    factory: bool = False
+    factory: StrictBool = False
 
 
 def create_app(db_path: Optional[str] = None) -> FastAPI:
@@ -183,7 +189,7 @@ def create_app(db_path: Optional[str] = None) -> FastAPI:
             if body.factory:
                 service.factory_reset()
             else:
-                service.home.reset()
+                service.reset()
         return run(do)
 
     @app.post("/api/sim/advance")

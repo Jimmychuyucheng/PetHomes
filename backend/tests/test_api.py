@@ -75,3 +75,55 @@ def test_config_persisted(tmp_path):
     s = c2.post("/api/sim/reset", json={"factory": True}).json()["state"]
     assert not any(r["id"] == rid for r in s["rooms"])
     assert s["capacity"] == 3500
+
+
+def test_wrong_json_types_are_400_not_500(tmp_path):
+    client = TestClient(create_app(str(tmp_path / "t.db")), raise_server_exceptions=False)
+    dev_body = {"name": "x", "room_id": "living", "type": "other", "rated_power": 100}
+    cases = [
+        ("POST", "/api/rooms", {"name": None}),
+        ("POST", "/api/rooms", {"name": ["書房"]}),
+        ("POST", "/api/rooms", {"name": "x", "init_temperature": ""}),
+        ("POST", "/api/devices", {**dev_body, "name": None}),
+        ("POST", "/api/devices", {**dev_body, "room_id": ["living"]}),
+        ("POST", "/api/devices", {**dev_body, "type": ["ac"]}),
+        ("POST", "/api/devices", {**dev_body, "backup_device_id": ["living-fan"]}),
+        ("POST", "/api/devices", {**dev_body, "interruptible": "false"}),
+        ("POST", "/api/devices", {**dev_body, "rated_power": ""}),
+        ("POST", "/api/schedules", {"device_id": ["pet-feeder"], "time": "08:00", "action": "on"}),
+        ("POST", "/api/schedules", {"device_id": "pet-feeder", "time": 800, "action": "on"}),
+        ("PUT", "/api/modes/home", {"presets": [1]}),
+        ("PUT", "/api/modes/home", {"temp_off": ""}),
+        ("POST", "/api/sim/capacity", {"watts": True}),
+        ("POST", "/api/sim/capacity", {"watts": ""}),
+        ("POST", "/api/sim/external-load", {"watts": "2000"}),
+        ("PUT", "/api/settings/capacity", {"watts": None}),
+        ("POST", "/api/sim/advance", {"minutes": True}),
+        ("POST", "/api/sim/environment", {"outdoor_temperature": ""}),
+        ("POST", "/api/sim/environment", {"rooms": {"living": {"temperature": True}}}),
+        ("POST", "/api/sim/devices/microwave/fault", {"fault": "yes"}),
+    ]
+    for method, path, body in cases:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 400, (path, body, r.status_code, r.text)
+        assert r.json()["message"]
+    s = client.get("/api/state").json()
+    assert len(s["rooms"]) == 4 and len(s["devices"]) == 11 and s["external_load"] == 0
+
+
+def test_reset_clears_event_log_table(client):
+    client.post("/api/devices/microwave/command", json={"action": "on"})
+    db = client.app.state.service.db
+    before = db.conn.execute("SELECT COUNT(*) FROM event_log").fetchone()[0]
+    client.post("/api/sim/reset", json={})
+    rows = db.conn.execute("SELECT code, params FROM event_log ORDER BY row_id").fetchall()
+    assert before > len(rows)
+    assert rows[0][0] == "RESET"                       # history before the reset is gone
+    assert not any('"microwave"' in params for _, params in rows)
+
+
+def test_state_returns_more_logs_on_request(client):
+    for w in range(0, 3000, 10):
+        client.post("/api/sim/external-load", json={"watts": w})
+    assert len(client.get("/api/state").json()["logs"]) == 200
+    assert len(client.get("/api/state?logs=2000").json()["logs"]) > 200

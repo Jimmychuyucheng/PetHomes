@@ -54,8 +54,9 @@ export function DeviceRow({ d, t, call, lang }) {
 
 export default function Dashboard({ state, t, lang, call }) {
   const alerts = state.logs.filter(l => l.level === 'warning' || l.level === 'critical')
-  // spec 3.11: the newest CRITICAL entry is shown as a red banner, even if warnings came after it
-  const latestCritical = alerts.find(l => l.level === 'critical')
+  // spec 3.11: the newest CRITICAL entry is shown as a red banner, even if warnings came after it.
+  // The backend sends it separately, so it is not lost when it is older than the returned log page.
+  const latestCritical = state.latest_critical
   return (
     <div className="dashboard">
       <div className="grid3">
