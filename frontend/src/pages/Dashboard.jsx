@@ -54,6 +54,8 @@ export function DeviceRow({ d, t, call, lang }) {
 
 export default function Dashboard({ state, t, lang, call }) {
   const alerts = state.logs.filter(l => l.level === 'warning' || l.level === 'critical')
+  // spec 3.11: the newest CRITICAL entry is shown as a red banner, even if warnings came after it
+  const latestCritical = alerts.find(l => l.level === 'critical')
   return (
     <div className="dashboard">
       <div className="grid3">
@@ -65,8 +67,8 @@ export default function Dashboard({ state, t, lang, call }) {
         </div>
       </div>
 
-      {alerts.length > 0 && alerts[0].level === 'critical' && (
-        <div className="banner critical">🚨 {alerts.length > 0 && <LogList logs={[alerts[0]]} lang={lang} t={t} limit={1} />}</div>
+      {latestCritical && (
+        <div className="banner critical">🚨 <LogList logs={[latestCritical]} lang={lang} t={t} limit={1} /></div>
       )}
 
       <div className="rooms">
